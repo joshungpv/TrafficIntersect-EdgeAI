@@ -13,6 +13,7 @@ data/videos/*
 !data/videos/.gitkeep
 data/alerts/*
 !data/alerts/.gitkeep
+data/alerts-*/
 data/out/
 wheels/*
 !wheels/README.md
