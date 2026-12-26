@@ -12,6 +12,19 @@ import numpy as np
 from .types import Detection, TrackState
 
 
+# Detections only join a track of the same kind of road user. YOLO may flip
+# car/truck/bus between frames, but a rider and their bicycle must stay apart.
+CLASS_GROUPS = {
+    "car": "vehicle", "truck": "vehicle", "bus": "vehicle", "van": "vehicle",
+    "bicycle": "two_wheeler", "motorcycle": "two_wheeler", "motorbike": "two_wheeler", "scooter": "two_wheeler",
+    "person": "person", "pedestrian": "person",
+}
+
+
+def class_group(name: str) -> str:
+    return CLASS_GROUPS.get(name, name)
+
+
 def iou(a: list[float], b: list[float]) -> float:
     ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
     ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
@@ -81,7 +94,10 @@ class GreedyTracker:
         pairs = []
         for ti, tr in enumerate(self.tracks):
             pg = tr.predicted_ground(t)
+            tr_group = class_group(tr.classes.most_common(1)[0][0])
             for di, det in enumerate(dets):
+                if class_group(det.cls_name) != tr_group:
+                    continue
                 ov = iou(tr.bbox, det.bbox)
                 g = grounds[di]
                 dist = ((pg[0] - g[0]) ** 2 + (pg[1] - g[1]) ** 2) ** 0.5
