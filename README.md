@@ -2,6 +2,8 @@
 
 Cảnh báo sớm va chạm giao thông tại giao lộ, chạy trên thiết bị biên (Arduino VENTUNO Q · Qualcomm NPU), triển khai bằng Docker Compose.
 
+![Dashboard: video có khung, ID, tốc độ, đường nối cặp có nguy cơ và danh sách cảnh báo](docs/images/ui-overview.png)
+
 ```
 Camera / Video 4K ──► YOLO26n ──► Homography ──► GreedyTracker ──► ConflictNet ──► Alerts & JSONL
  (file · RTSP · USB)   NPU/CPU      ảnh → mét       ghép track,        điểm rủi ro      file + WebSocket
@@ -82,6 +84,7 @@ make down        # dừng
 ├── data/alerts/                # cảnh báo alerts-YYYYMMDD.jsonl
 ├── wheels/                     # wheel onnxruntime-qnn cho thiết bị (tuỳ chọn)
 ├── scripts/                    # tải video, xuất YOLO, biên dịch qua Qualcomm AI Hub
+├── docs/images/                # ảnh giao diện và kết quả trong README
 └── edge/
     ├── Dockerfile
     ├── tie/                    # mã nguồn
@@ -92,6 +95,14 @@ make down        # dừng
 
 ## 3. Web UI
 
+| Cảnh báo trực tiếp (chế độ sáng) | Bản đồ mặt đất (chế độ tối) |
+|---|---|
+| ![Cảnh báo](docs/images/ui-overview.png) | ![Bản đồ](docs/images/ui-dark-map.png) |
+| **YOLO26n trên video thật, tab Hệ thống** | **Tab Cài đặt** |
+| ![Hệ thống](docs/images/ui-yolo-system.png) | ![Cài đặt](docs/images/ui-settings.png) |
+
+<p align="center"><img src="docs/images/ui-mobile.png" alt="Giao diện trên điện thoại" width="300"></p>
+
 - **Camera trực tiếp**: video kèm khung, ID track, loại xe, tốc độ km/h, vệt di chuyển, đường nối đỏ giữa cặp có nguy cơ và thời gian tới va chạm. Bật tắt từng lớp, tạm dừng (phím Space), chụp ảnh, toàn màn hình (phím F).
 - **Chỉ số**: FPS, độ trễ pipeline, số đối tượng theo loại, số cảnh báo và số cảnh báo nguy hiểm.
 - **Cảnh báo**: danh sách mới nhất, lọc theo mức, bấm để xem chi tiết và sao chép JSON, tải file JSONL. Có âm thanh cảnh báo (phím S).
@@ -99,11 +110,83 @@ make down        # dừng
 - **Hệ thống**: độ trễ từng bước, model đang chạy (backend, provider, kích thước đầu vào), trạng thái nguồn video và máy chủ.
 - **Cài đặt**: chỉnh ngưỡng cảnh báo khi đang chạy, đổi nguồn (file, RTSP, USB), nạp lại model.
 
-Giao diện có chế độ sáng/tối, dùng được trên điện thoại và không cần internet (không tải thư viện ngoài).
+Giao diện có chế độ sáng/tối, dùng được trên điện thoại và không cần internet (không tải thư viện ngoài). Các ảnh trên chụp từ hệ thống đang chạy bằng `docker compose`, trình duyệt Chrome headless.
 
 ---
 
-## 4. CLI `tie`
+## 4. Kết quả minh hoạ
+
+### Video giao lộ mô phỏng, chưa có model
+
+Bộ phát hiện chuyển động và công thức vật lý (không cần file model). Video dài 20 giây có 3 tình huống cắt ngang suýt va chạm và một cặp xe chạy song song.
+
+<p align="center"><img src="docs/images/demo-synthetic.gif" alt="Hai xe cắt ngang, hệ thống nối đỏ và báo thời gian tới va chạm" width="640"></p>
+
+```text
+$ tie run data/videos/sample.mp4
+  source    file  data/videos/sample.mp4  (25.0 fps, 500 frames)
+  detector  motion
+  conflict  heuristic
+
+12:48:31.333  WARNING   #1 <-> #2  moving/moving  score 0.71  TTC 1.77s  dmin 0.65m  frame 23
+12:48:38.813  WARNING   #5 <-> #6  moving/moving  score 0.71  TTC 1.11s  dmin 1.04m  frame 210
+12:48:46.693  WARNING   #9 <-> #10  moving/moving  score 0.62  TTC 1.19s  dmin 1.39m  frame 407
+
+Summary
+  frames_processed   500
+  alerts             3
+  avg_latency_ms     4.0
+```
+
+Kết quả: đúng 3 cảnh báo cho 3 tình huống, mỗi cảnh báo đến khoảng 1 đến 1,8 giây trước điểm gặp nhau, không báo cặp xe song song.
+
+### YOLO26n public trên video đường phố thật
+
+Model COCO của Ultralytics xuất sang ONNX, chạy CPU. Người, xe đạp và ô tô được theo dõi với ID và tốc độ. Người đang đạp xe được giữ thành hai track riêng (người và xe đạp) và không bị tính là sắp va chạm với chính chiếc xe của họ.
+
+| Khung có vẽ kết quả | Đoạn ngắn |
+|---|---|
+| ![YOLO26n: ô tô, người, xe đạp](docs/images/result-yolo.jpg) | ![YOLO26n GIF](docs/images/demo-yolo.gif) |
+
+Video này không có tình huống nguy hiểm thật nên kết quả đúng là 0 cảnh báo:
+
+```text
+$ tie run data/videos/person-bicycle-car-detection.mp4
+Summary
+  frames_processed   647
+  alerts             0
+  avg_latency_ms     26.28
+  throughput_fps     36.6
+```
+
+### Tốc độ trên CPU
+
+Đo bằng `tie bench` trên máy x86, 4 nhân Intel Xeon 2.8 GHz, khung 1920×1080, không chạy gì khác:
+
+| Bước | Backend | Trung bình | p90 |
+|---|---|---|---|
+| Detector YOLO26n 640×640 | ONNX Runtime CPU | 25,9 ms | 26,8 ms |
+| ConflictNet (16 cặp) | công thức vật lý | 0,02 ms | 0,02 ms |
+| Homography + Tracker | CPU | dưới 0,5 ms | |
+
+Khoảng 39 khung/giây cho riêng detector trên CPU này. Trên NPU sẽ khác, hãy đo lại bằng `tie bench` trên board.
+
+Phát hiện trên một ảnh:
+
+```text
+$ tie infer bus.jpg
+bus.jpg  5 objects
+class   score  bbox x1,y1,x2,y2
+bus     0.90   [9.7, 230.6, 801.1, 748.0]
+person  0.85   [47.0, 397.8, 237.7, 901.6]
+person  0.84   [223.6, 407.0, 345.9, 861.3]
+person  0.84   [669.1, 387.3, 809.0, 880.1]
+person  0.56   [0.0, 553.0, 59.7, 872.6]
+```
+
+---
+
+## 5. CLI `tie`
 
 Có sẵn trong container (`docker compose exec edge tie ...`) hoặc cài trên máy: `pip install ./edge`.
 
@@ -144,7 +227,7 @@ docker compose exec edge tie run /data/videos/person-bicycle-car-detection.mp4 \
 
 ---
 
-## 5. API
+## 6. API
 
 | Phương thức | Đường dẫn | Mô tả |
 |---|---|---|
@@ -189,7 +272,7 @@ Một dòng trong `data/alerts/alerts-YYYYMMDD.jsonl`:
 
 ---
 
-## 6. Cập nhật model
+## 7. Cập nhật model
 
 ### Detector (YOLO bạn tự train)
 
@@ -231,7 +314,7 @@ Sơ đồ ghi "QNN DLC". Dự án nạp model qua **ONNX Runtime với QNN Execu
 
 ---
 
-## 7. Chạy trên thiết bị (Qualcomm NPU)
+## 8. Chạy trên thiết bị (Qualcomm NPU)
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.device.yml up -d --build
@@ -249,7 +332,7 @@ Tên thiết bị `/dev/fastrpc-*`, đường dẫn thư viện và phiên bản
 
 ---
 
-## 8. Nguồn video
+## 9. Nguồn video
 
 | Loại | Cách đặt |
 |---|---|
@@ -261,7 +344,7 @@ Thử RTSP không cần camera: `make rtsp` chạy máy chủ RTSP giả lập p
 
 Video 4K: ảnh vào detector qua letterbox (640×640), ảnh xem trước gửi lên Web UI được thu nhỏ (`pipeline.preview_max_width`), còn tọa độ vẫn tính trên độ phân giải gốc. Giảm `pipeline.process_fps` nếu thiết bị không kịp.
 
-## 9. Hiệu chỉnh Homography
+## 10. Hiệu chỉnh Homography
 
 Chọn ít nhất 4 điểm trên mặt đường mà bạn biết khoảng cách thật (vạch kẻ, góc vỉa hè). Lấy tọa độ pixel trên ảnh **ở độ phân giải gốc** và tọa độ mét tương ứng:
 
@@ -273,7 +356,7 @@ docker compose exec edge tie calibrate \
 
 Lệnh in sai số và đoạn YAML để dán vào `config/config.yaml`, sau đó chạy `docker compose restart edge`. Tốc độ, TTC và khoảng cách chỉ đúng khi homography đúng.
 
-## 10. Cấu hình
+## 11. Cấu hình
 
 Toàn bộ khoá và giá trị mặc định ở `edge/tie/config.py`, bản dùng thật ở `config/config.yaml`. Mọi khoá ghi đè được bằng biến môi trường `TIE__<SECTION>__<KEY>` trong `.env` (xem `.env.example`). Một số ngưỡng đổi được khi đang chạy qua Web UI, `tie set` hoặc `PATCH /api/config`.
 
@@ -286,30 +369,30 @@ Toàn bộ khoá và giá trị mặc định ở `edge/tie/config.py`, bản d�
 | `conflict.max_box_overlap` | bỏ qua cặp chồng lên nhau (phát hiện trùng); người ngồi trên xe đạp/xe máy cũng được bỏ qua |
 | `tracker.min_hits` | số khung trước khi track được xác nhận |
 
-## 11. Kiểm thử
+## 12. Kiểm thử
 
 ```bash
 make test                                                     # trong container
 cd edge && pip install -r requirements-dev.txt && pytest -q   # trên máy
 ```
 
-Test bao phủ: cấu hình, homography, tracker, chấm điểm xung đột (cắt ngang, song song, người đi xe đạp), hậu xử lý YOLO (cả hai định dạng), backend ONNX với model nhỏ tự tạo, ghi JSONL và chống trùng, API REST, WebSocket (cả hai chế độ), đổi nguồn, nạp lại model, và một lần chạy đủ luồng trên video mô phỏng.
+Test bao phủ: cấu hình, homography, tracker (gồm giữ người và xe đạp thành hai track), chấm điểm xung đột (cắt ngang, song song, người đi xe đạp), hậu xử lý YOLO (cả hai định dạng), backend ONNX với model nhỏ tự tạo, ghi JSONL và chống trùng, API REST, WebSocket (cả hai chế độ), đổi nguồn, nạp lại model, và một lần chạy đủ luồng trên video mô phỏng.
 
-## 12. Đã kiểm tra và chưa kiểm tra
+## 13. Đã kiểm tra và chưa kiểm tra
 
 Đã chạy thật trên máy x86 (CPU 4 nhân):
 - `docker compose up` với video mô phỏng: phát hiện đúng 3 tình huống suýt va chạm, không báo cặp xe chạy song song.
 - YOLO26n public (ONNX, CPU) trên video đường phố mẫu: khoảng 26 ms/khung, theo dõi người, xe đạp, ô tô.
-- Nguồn RTSP qua máy chủ giả lập, tự nạp lại model khi thả file vào `models/`, các lệnh CLI, 25 test.
+- Web UI mở bằng Chrome headless ở cỡ máy tính và điện thoại, chế độ sáng và tối (ảnh ở mục 3).
+- Nguồn RTSP qua máy chủ giả lập, tự nạp lại model khi thả file vào `models/`, các lệnh CLI, 26 test.
 
 Chưa kiểm tra:
 - **Phần cứng NPU thật** (Arduino VENTUNO Q, QNN HTP): `docker-compose.device.yml` và backend `qnn` viết theo tài liệu ONNX Runtime QNN EP, chưa chạy trên board.
 - `scripts/aihub_compile.py` (cần tài khoản Qualcomm AI Hub).
 - Camera USB (môi trường thử không có camera).
-- Giao diện web chưa được mở bằng trình duyệt thật trong môi trường thử. Mã JavaScript đã qua kiểm tra cú pháp, luồng dữ liệu đã thử qua WebSocket.
 
 ## Giấy phép dữ liệu và model
 
 - Trọng số YOLO26 public của Ultralytics theo giấy phép **AGPL-3.0** (hoặc giấy phép doanh nghiệp của Ultralytics). Kiểm tra điều kiện này trước khi dùng thương mại.
-- Video mẫu tải bằng `scripts/fetch_sample_video.sh` là của Intel IoT DevKit, giấy phép **CC BY 4.0**.
+- Video mẫu tải bằng `scripts/fetch_sample_video.sh` là của Intel IoT DevKit, giấy phép **CC BY 4.0**. Ảnh `docs/images/result-yolo.jpg` và `demo-yolo.gif` cắt từ video `person-bicycle-car-detection.mp4` của bộ này (https://github.com/intel-iot-devkit/sample-videos), có vẽ thêm kết quả nhận dạng.
 - File model và video không được đưa vào repo.

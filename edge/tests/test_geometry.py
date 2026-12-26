@@ -69,3 +69,13 @@ def test_rider_whose_upper_body_sticks_out_is_not_a_conflict():
     rider = TrackState(1, "person", 0.9, [713, 27.7, 754.4, 89.1], (0.0, 0.0), (3.0, 0.0), 0, 5, True)
     bike = TrackState(2, "bicycle", 0.9, [689.9, 66.4, 765.6, 107.8], (0.2, 0.0), (2.0, 0.5), 0, 5, True)
     assert engine.candidates([rider, bike]) == []
+
+
+def test_tracker_keeps_rider_and_bicycle_apart():
+    tr = GreedyTracker({"min_hits": 1})
+    for i in range(5):
+        x = 100 + 5 * i
+        dets = [Detection(x, 50, x + 40, 150, 0.9, 0, "person"), Detection(x - 5, 90, x + 50, 155, 0.9, 1, "bicycle")]
+        states = tr.update(dets, [(x * 0.05, 0.0), (x * 0.05, -0.1)], t=i * 0.1)
+    assert sorted(s.cls_name for s in states) == ["bicycle", "person"]
+    assert len({s.track_id for s in states}) == 2
