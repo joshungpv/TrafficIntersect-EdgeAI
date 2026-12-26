@@ -1,0 +1,70 @@
+# TrafficIntersect-EdgeAI configuration.
+# Every key can be overridden with an environment variable:
+#   TIE__<SECTION>__<KEY>=value   e.g. TIE__DETECTOR__BACKEND=onnx
+# Full list of keys and defaults: edge/tie/config.py
+
+source:
+  type: file                      # file | rtsp | usb
+  uri: /data/videos/sample.mp4    # file path, rtsp://..., or USB index / /dev/video0
+  loop: true                      # replay video files
+  realtime: true                  # play files at their native speed
+  generate_if_missing: true       # create a synthetic intersection video if the file is missing
+  # width: 1920                   # USB camera only
+  # height: 1080
+  # fps: 30
+
+pipeline:
+  process_fps: 15                 # frames per second sent through the pipeline
+  preview_max_width: 960          # JPEG preview sent to the Web UI
+  jpeg_quality: 70
+
+models:
+  dir: /models
+  watch: true                     # reload automatically when files in /models change
+
+detector:
+  # auto: qnn if the model exists and the QNN EP is available, onnx if the model exists,
+  #       otherwise motion (background subtraction, no model needed)
+  backend: auto                   # auto | motion | onnx | qnn
+  model_path: /models/yolo26n.onnx
+  input_size: 640
+  conf_threshold: 0.35
+  iou_threshold: 0.5
+  class_names: []                 # empty: read from the ONNX metadata (Ultralytics export), else COCO
+  keep_classes: [person, bicycle, car, motorcycle, bus, truck]   # [] keeps every class
+
+qnn:                              # ONNX Runtime QNN Execution Provider (on the device)
+  backend_path: libQnnHtp.so      # HTP = Hexagon NPU
+  htp_performance_mode: burst
+  disable_cpu_fallback: false
+  extra_options: {}
+
+homography:
+  # Calibrate with at least 4 points: pixel (u, v) in the SOURCE resolution -> ground (x, y) meters.
+  # Leave empty to use a flat scale (meters_per_pixel), fine for the synthetic top-down video.
+  image_points: []
+  world_points: []
+  meters_per_pixel: 0.05
+
+tracker:
+  iou_threshold: 0.25
+  max_center_distance_m: 4.0
+  max_age: 15
+  min_hits: 3
+  velocity_window: 8
+
+conflict:
+  backend: auto                   # auto | heuristic | onnx | qnn
+  model_path: /models/conflictnet.onnx
+  threshold: 0.6                  # score above this raises an alert
+  critical_score: 0.85            # score above this is "critical", otherwise "warning"
+  horizon_s: 4.0
+  ttc_threshold_s: 3.0            # heuristic scorer
+  min_distance_m: 2.5             # heuristic scorer
+  min_speed_mps: 0.8
+  max_box_overlap: 0.5            # skip pairs that overlap this much (rider on a bike, double detection)
+  cooldown_s: 4.0                 # one alert per pair within this window
+
+alerts:
+  jsonl_dir: /data/alerts         # alerts-YYYYMMDD.jsonl
+  max_in_memory: 500

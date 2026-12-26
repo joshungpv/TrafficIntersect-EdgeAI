@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="vi" data-theme="auto">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TrafficIntersect-EdgeAI · Giám sát giao lộ</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230f8f7a'/><path d='M16 6v20M6 16h20' stroke='white' stroke-width='4' stroke-linecap='round'/></svg>" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" /><path d="M16 6v20M6 16h20" /></svg>
+      </div>
+      <div>
+        <h1>TrafficIntersect-EdgeAI</h1>
+        <p>Cảnh báo sớm va chạm giao thông trên thiết bị biên</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="conn" class="badge badge-off" title="Kết nối WebSocket /ws/infer"><i class="dot"></i><span>Đang kết nối…</span></span>
+      <span id="badgeDet" class="badge" title="Detector">Detector —</span>
+      <span id="badgeConf" class="badge" title="ConflictNet">ConflictNet —</span>
+      <button class="icon-btn" id="soundBtn" title="Âm thanh cảnh báo (S)" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z" /><path class="wave" d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" /></svg>
+      </button>
+      <button class="icon-btn" id="themeBtn" title="Đổi giao diện sáng/tối">
+        <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 109 9 7 7 0 01-9-9z" /></svg>
+      </button>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi"><span class="kpi-label">Tốc độ xử lý</span><span class="kpi-value" id="kFps">0</span><span class="kpi-unit">khung/giây</span></div>
+    <div class="kpi"><span class="kpi-label">Độ trễ pipeline</span><span class="kpi-value" id="kLat">—</span><span class="kpi-unit">ms / khung</span></div>
+    <div class="kpi"><span class="kpi-label">Đối tượng đang theo dõi</span><span class="kpi-value" id="kTracks">0</span><span class="kpi-unit" id="kClasses">—</span></div>
+    <div class="kpi kpi-alert"><span class="kpi-label">Cảnh báo</span><span class="kpi-value" id="kAlerts">0</span><span class="kpi-unit"><b id="kCritical">0</b> nguy hiểm</span></div>
+  </section>
+
+  <main class="layout">
+    <section class="panel video-panel">
+      <div class="panel-head">
+        <div class="panel-title">
+          <h2>Camera trực tiếp</h2>
+          <span class="muted" id="srcLabel">—</span>
+        </div>
+        <div class="toolbar" role="toolbar" aria-label="Lớp hiển thị">
+          <label class="chip"><input type="checkbox" id="optBoxes" checked /> Khung</label>
+          <label class="chip"><input type="checkbox" id="optLabels" checked /> Nhãn</label>
+          <label class="chip"><input type="checkbox" id="optTrails" checked /> Vệt di chuyển</label>
+          <label class="chip"><input type="checkbox" id="optConflicts" checked /> Xung đột</label>
+          <span class="sep"></span>
+          <button class="btn btn-ghost" id="pauseBtn" title="Tạm dừng hiển thị (Space)">Tạm dừng</button>
+          <button class="btn btn-ghost" id="snapBtn" title="Lưu ảnh khung hiện tại">Chụp ảnh</button>
+          <button class="btn btn-ghost" id="fullBtn" title="Toàn màn hình (F)">Toàn màn hình</button>
+        </div>
+      </div>
+      <div class="stage" id="stage">
+        <canvas id="view" width="1280" height="720" aria-label="Video có khung đối tượng"></canvas>
+        <div class="stage-empty" id="stageEmpty">
+          <div class="spinner"></div>
+          <p>Đang chờ khung hình từ thiết bị…</p>
+        </div>
+        <div class="stage-paused hidden" id="stagePaused">Đã tạm dừng hiển thị</div>
+        <div id="banner" class="banner hidden" role="alert"></div>
+        <div class="stage-hud" id="hud"></div>
+      </div>
+    </section>
+
+    <aside class="panel side-panel">
+      <nav class="tabs" role="tablist">
+        <button role="tab" class="tab active" data-tab="alerts">Cảnh báo <span class="count" id="tabAlertCount">0</span></button>
+        <button role="tab" class="tab" data-tab="map">Bản đồ</button>
+        <button role="tab" class="tab" data-tab="system">Hệ thống</button>
+        <button role="tab" class="tab" data-tab="settings">Cài đặt</button>
+      </nav>
+
+      <div class="tab-body" data-body="alerts">
+        <div class="row between">
+          <div class="seg" role="radiogroup" aria-label="Lọc mức">
+            <button class="seg-btn active" data-level="">Tất cả</button>
+            <button class="seg-btn" data-level="critical">Nguy hiểm</button>
+            <button class="seg-btn" data-level="warning">Cảnh báo</button>
+          </div>
+          <div class="row gap">
+            <button class="btn btn-ghost btn-sm" id="clearAlerts" title="Xoá danh sách trên màn hình (không xoá file)">Xoá</button>
+            <a class="btn btn-ghost btn-sm" id="exportAlerts" href="/api/alerts/export" title="Tải file JSONL của ngày gần nhất">Tải JSONL</a>
+          </div>
+        </div>
+        <ul class="alert-list" id="alertList"></ul>
+        <div class="empty" id="alertEmpty">
+          <svg viewBox="0 0 24 24"><path d="M12 3l9 16H3z" /><path d="M12 10v4M12 17v.5" /></svg>
+          <p>Chưa có cảnh báo nào.<br /><span class="muted">Khi hai phương tiện có nguy cơ va chạm, cảnh báo sẽ hiện ở đây.</span></p>
+        </div>
+        <div class="detail hidden" id="alertDetail"></div>
+      </div>
+
+      <div class="tab-body hidden" data-body="map" id="tabMap">
+        <p class="muted small">Vị trí trên mặt đất (mét) sau Homography. Mũi tên là hướng và vận tốc, vùng đỏ là điểm có thể va chạm.</p>
+        <canvas id="bev" width="420" height="420" aria-label="Bản đồ mặt đất"></canvas>
+        <div class="row between small muted"><span id="bevScale">—</span><span id="bevCalib">—</span></div>
+      </div>
+
+      <div class="tab-body hidden" data-body="system">
+        <h3>Độ trễ từng bước</h3>
+        <div id="latBars" class="bars"></div>
+        <h3>Model</h3>
+        <dl class="kv" id="modelInfo"></dl>
+        <h3>Nguồn video</h3>
+        <dl class="kv" id="sourceInfo"></dl>
+        <h3>Máy chủ</h3>
+        <dl class="kv" id="serverInfo"></dl>
+      </div>
+
+      <div class="tab-body hidden" data-body="settings">
+        <h3>Ngưỡng cảnh báo</h3>
+        <div class="field">
+          <label for="sThreshold">Điểm rủi ro để cảnh báo <output id="oThreshold">0.60</output></label>
+          <input type="range" id="sThreshold" min="0.1" max="0.95" step="0.05" value="0.6" />
+        </div>
+        <div class="field">
+          <label for="sTtc">Thời gian tới va chạm tối đa (giây) <output id="oTtc">3.0</output></label>
+          <input type="range" id="sTtc" min="0.5" max="6" step="0.5" value="3" />
+        </div>
+        <div class="field">
+          <label for="sDist">Khoảng cách tối thiểu (mét) <output id="oDist">2.5</output></label>
+          <input type="range" id="sDist" min="0.5" max="6" step="0.5" value="2.5" />
+        </div>
+        <div class="field">
+          <label for="sConf">Độ tin cậy detector <output id="oConf">0.35</output></label>
+          <input type="range" id="sConf" min="0.05" max="0.9" step="0.05" value="0.35" />
+        </div>
+        <button class="btn" id="applyThresholds">Áp dụng ngưỡng</button>
+
+        <h3>Nguồn video</h3>
+        <div class="field">
+          <label for="srcType">Loại nguồn</label>
+          <div class="seg" id="srcType">
+            <button class="seg-btn active" data-type="file">File video</button>
+            <button class="seg-btn" data-type="rtsp">RTSP</button>
+            <button class="seg-btn" data-type="usb">Camera USB</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="srcUri" id="srcUriLabel">Đường dẫn file trong container</label>
+          <input id="srcUri" placeholder="/data/videos/sample.mp4" autocomplete="off" />
+          <span class="hint" id="srcHint">Ví dụ: /data/videos/sample.mp4</span>
+        </div>
+        <button class="btn" id="applySource">Đổi nguồn</button>
+
+        <h3>Model</h3>
+        <p class="muted small">Chép file model mới vào thư mục <code>models/</code>. Hệ thống tự nạp lại sau vài giây, hoặc bấm nút dưới.</p>
+        <button class="btn btn-outline" id="reloadModels">Nạp lại model</button>
+      </div>
+    </aside>
+  </main>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+# Run on the Qualcomm board with the NPU (QNN HTP backend). NOT tested on hardware, see README.
+#   docker compose -f docker-compose.yml -f docker-compose.device.yml up -d --build
+#
+# Needs:
+#   1. An onnxruntime wheel built with the QNN Execution Provider for linux/aarch64, in ./wheels/
+#   2. The Qualcomm AI Runtime (QAIRT / QNN SDK) libraries on the host, path in QNN_LIB_DIR
+#      (libQnnHtp.so, libQnnHtpV*Stub.so, libQnnSystem.so) and the Hexagon skel libs in QNN_DSP_DIR
+#   3. A QDQ-quantized model (e.g. W8A16 from Qualcomm AI Hub) in ./models
+services:
+  edge:
+    platform: linux/arm64
+    devices:
+      - /dev/dri:/dev/dri
+      - /dev/fastrpc-cdsp:/dev/fastrpc-cdsp     # Hexagon CDSP (NPU) remote procedure calls
+      - /dev/dma_heap:/dev/dma_heap
+    volumes:
+      - ${QNN_LIB_DIR:-/opt/qcom/qairt/lib/aarch64-oe-linux-gcc11.2}:/opt/qnn/lib:ro
+      - ${QNN_DSP_DIR:-/opt/qcom/qairt/lib/hexagon-v73/unsigned}:/opt/qnn/dsp:ro
+    environment:
+      LD_LIBRARY_PATH: /opt/qnn/lib
+      ADSP_LIBRARY_PATH: /opt/qnn/dsp
+      TIE__DETECTOR__BACKEND: qnn
+      TIE__QNN__BACKEND_PATH: /opt/qnn/lib/libQnnHtp.so
+      TIE__PIPELINE__PROCESS_FPS: "20"

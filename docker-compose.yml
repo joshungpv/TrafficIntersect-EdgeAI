@@ -1,0 +1,53 @@
+# TrafficIntersect-EdgeAI
+#   docker compose up -d --build            -> Web UI at http://localhost:8000
+#   docker compose --profile rtsp up -d     -> also start an RTSP simulator (rtsp://rtsp-sim:8554/cam1)
+#   docker compose --profile tools run --rm model-export   -> export public YOLO26n to models/yolo26n.onnx
+name: trafficintersect
+
+services:
+  edge:
+    build:
+      context: .
+      dockerfile: edge/Dockerfile
+      args:
+        INSTALL_DEV: "true"          # include pytest so `docker compose run --rm edge pytest` works
+    image: trafficintersect-edgeai:latest
+    container_name: tie-edge
+    ports:
+      - "${TIE_PORT:-8000}:8000"
+    volumes:
+      - ./config:/config:ro          # config.yaml
+      - ./models:/models             # drop new .onnx files here, they reload automatically
+      - ./data:/data                 # data/videos (input), data/alerts (JSONL output)
+    env_file:
+      - path: .env                   # optional TIE__* overrides, see .env.example
+        required: false
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    restart: unless-stopped
+
+  rtsp-sim:
+    profiles: ["rtsp"]
+    image: bluenviron/mediamtx:latest-ffmpeg
+    container_name: tie-rtsp-sim
+    volumes:
+      - ./config/mediamtx.yml:/mediamtx.yml:ro
+      - ./data/videos:/videos:ro
+    ports:
+      - "8554:8554"
+    restart: unless-stopped
+
+  model-export:
+    profiles: ["tools"]
+    image: ultralytics/ultralytics:latest-cpu
+    working_dir: /tmp/export
+    volumes:
+      - ./models:/models
+    environment:
+      YOLO_MODEL: ${YOLO_MODEL:-yolo26n.pt}
+    # Downloads the public COCO-pretrained weights and writes models/<name>.onnx
+    command: >
+      sh -c 'mkdir -p /tmp/export && cd /tmp/export
+             && pip install -q onnx onnxslim
+             && yolo export model=$${YOLO_MODEL} format=onnx imgsz=640 opset=17 simplify=True
+             && cp -v /tmp/export/*.onnx /models/'

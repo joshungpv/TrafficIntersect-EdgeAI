@@ -1,0 +1,18 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+.venv/
+venv/
+.env
+# models and data are mounted at runtime, keep the folders only
+models/*
+!models/README.md
+data/videos/*
+!data/videos/.gitkeep
+data/alerts/*
+!data/alerts/.gitkeep
+data/out/
+wheels/*
+!wheels/README.md
